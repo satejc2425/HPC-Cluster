@@ -1,0 +1,22 @@
+$TTL 86400
+@   IN  SOA head.param.com. admin.param.com. (
+        2026122101 ; serial - increase after every edit
+        3600       ; refresh
+        1800       ; retry
+        604800     ; expire
+        86400 )    ; negative cache TTL
+@   IN  NS  head.param.com.
+
+@           IN A 192.168.100.128
+head        IN A 192.168.100.128
+master1     IN A 192.168.100.50
+master2     IN A 192.168.100.60
+storage     IN A 192.168.100.20
+compute-01  IN A 192.168.100.101
+compute-02  IN A 192.168.100.102
+compute-03  IN A 192.168.100.103
+login       IN A 192.168.110.22
+
+; master1, master2 = Slurm controllers
+submit      IN CNAME login
+nfs         IN CNAME storage

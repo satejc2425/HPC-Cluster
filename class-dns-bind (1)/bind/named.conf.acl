@@ -1,0 +1,2 @@
+acl "internal-network" { 127.0.0.1; 192.168.100.0/24; };
+acl "external-clients" { any; };

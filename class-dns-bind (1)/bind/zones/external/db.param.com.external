@@ -1,0 +1,10 @@
+$TTL 86400
+@   IN  SOA head.param.com. admin.param.com. (
+        2026122101 ; serial - increase after every edit
+        3600       ; refresh
+        1800       ; retry
+        604800     ; expire
+        86400 )    ; negative cache TTL
+@   IN  NS  head.param.com.
+
+head  IN A 192.168.110.5

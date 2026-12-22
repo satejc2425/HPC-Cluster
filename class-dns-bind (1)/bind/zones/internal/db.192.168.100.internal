@@ -1,0 +1,16 @@
+$TTL 86400
+@   IN  SOA head.param.com. admin.param.com. (
+        2026122101 ; serial - increase after every edit
+        3600       ; refresh
+        1800       ; retry
+        604800     ; expire
+        86400 )    ; negative cache TTL
+@   IN  NS  head.param.com.
+
+128  IN PTR head.param.com.
+50   IN PTR master1.param.com.
+60   IN PTR master2.param.com.
+20   IN PTR storage.param.com.
+101  IN PTR compute-01.param.com.
+102  IN PTR compute-02.param.com.
+103  IN PTR compute-03.param.com.

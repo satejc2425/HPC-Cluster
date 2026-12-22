@@ -1,0 +1,18 @@
+view "internal" {
+    match-clients { "internal-network"; };
+    recursion yes;
+    allow-recursion { "internal-network"; };
+
+    zone "param.com" { type master; file "/etc/bind/zones/internal/db.param.com.internal"; };
+    zone "100.168.192.in-addr.arpa" { type master; file "/etc/bind/zones/internal/db.192.168.100.internal"; };
+    zone "110.168.192.in-addr.arpa" { type master; file "/etc/bind/zones/internal/db.192.168.110.internal"; };
+
+    include "/etc/bind/named.conf.default-zones";
+};
+
+view "external" {                    // must be last
+    match-clients { "external-clients"; };
+    recursion no;
+
+    zone "param.com" { type master; file "/etc/bind/zones/external/db.param.com.external"; };
+};

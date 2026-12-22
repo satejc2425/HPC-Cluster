@@ -1,0 +1,11 @@
+options {
+    directory "/var/cache/bind";
+    listen-on { 127.0.0.1; 192.168.100.128; 192.168.110.128; };
+    listen-on-v6 { none; };
+    allow-query { any; };
+    allow-transfer { none; };        // only one DNS server
+    forwarders { 8.8.8.8; 1.1.1.1; }; // for internet names
+    dnssec-validation auto;
+    rate-limit { responses-per-second 50; window 5; };
+    version "not disclosed";
+};
