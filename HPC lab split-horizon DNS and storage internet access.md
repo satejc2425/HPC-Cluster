@@ -6,6 +6,17 @@ Satej Rajendra Chougule · PRN 260840127022 · as of 23 December 2026
 
 Build one BIND9 DNS server for `param.com`, then give the host-only storage server internet access through it without exposing storage to the external network.
 
+This project covers Linux networking and system administration on Ubuntu virtual machines:
+
+- **DNS:** BIND9 with split-horizon views, forward and reverse zones, and a forwarder
+- **Networking:** routing, masquerading and firewall rules that give one host-only server internet access
+- **Storage:** LVM logical volumes and NFS exports
+- **Troubleshooting:** name resolution, forwarder and default route faults
+
+Sections 2 to 4 and 18 describe the build. Sections 5 to 7 cover faults and verification. Sections 8 onwards give concepts and reference material, with storage in section 18.
+
+The DNS, routing and internet access results are confirmed. Storage volume mounts and NFS client access have not yet been verified.
+
 | Item | Status |
 | --- | --- |
 | Split-horizon DNS files | Written |
@@ -231,7 +242,7 @@ ip route
 
 Expected: `default via 192.168.100.128`.
 
-## 5. Problems met
+## 5. Troubleshooting
 
 | Symptom | Cause | Fix |
 | --- | --- | --- |
@@ -385,7 +396,7 @@ The packet counter counts the first packet of each new connection, not all traff
 
 It does not forward packets (that needs `ip_forward`), permit them (that needs a UFW route rule), or publish storage to outsiders (that would need destination NAT, which is not configured).
 
-## 10. Commands used
+## 10. Command reference
 
 | Command | Purpose |
 | --- | --- |
@@ -401,7 +412,7 @@ It does not forward packets (that needs `ip_forward`), permit them (that needs a
 | `named-checkconf`, `journalctl -u named` | Check BIND and read its logs |
 | `tee -a` | Append to a file as root |
 
-## 11. Reading the errors
+## 11. Error reference
 
 | Message | Meaning |
 | --- | --- |
@@ -413,7 +424,7 @@ It does not forward packets (that needs `ip_forward`), permit them (that needs a
 | Network is unreachable | No route to the destination |
 | apt: no longer has a Release file | Follows from the failed connection above |
 
-## 12. Other points covered
+## 12. Operational notes
 
 - IPv6 “unreachable” lines from `apt` are expected here, as only IPv4 is routed.
 - An organization web proxy may be required even when DNS and NAT work.
@@ -521,7 +532,7 @@ The node points its DNS to `192.168.100.128` with search domain `param.com`. A c
 
 Design the network, write the files, install BIND, validate, restart, open port 53, point the clients at the server, then test.
 
-## 15. Earlier troubleshooting
+## 15. DNS troubleshooting
 
 | Symptom | Cause | Fix |
 | --- | --- | --- |
@@ -552,3 +563,269 @@ Split horizon hides names, not machines, so firewall rules are still needed. Pos
 - Dynamic DNS updates from DHCP
 - Query logging and monitoring
 - Narrower `listen-on` and `allow-query`, and TSIG if a secondary is added
+
+## 18. Storage server: LVM and NFS
+
+The storage server provides home, project and shared software directories over NFS.
+
+### 18.1 Concepts
+
+LVM combines physical volumes into a volume group, which is divided into resizable logical volumes. NFS shares directories over the network so clients use them like local folders.
+
+### 18.2 Volume layout
+
+Volume group `nfs-vg` has three physical volumes and just under 25 GiB.
+
+| Logical volume | Size | Intended mount point | Purpose |
+| --- | --- | --- | --- |
+| home-nfs | 10 GiB | /exports/home | User home directories |
+| project-data | 10 GiB | /exports/project | Project space |
+| opt-nfs | 4 GiB | /exports/opt | Shared software |
+
+`opt-nfs` was removed and recreated at a smaller size. `lvremove` destroys the data on a volume.
+
+```bash
+sudo lvremove /dev/nfs-vg/opt-nfs
+sudo lvcreate -l 1280 -n project-data nfs-vg
+sudo lvcreate -l 512 -n opt-nfs nfs-vg
+sudo lvs
+sudo vgs
+```
+
+The `-l` option counts extents, here 8 MiB each.
+
+### LVM setup step by step
+
+The disk names `/dev/sdb`, `/dev/sdc` and `/dev/sdd` are examples. Identify the real empty disks first, because `pvcreate` on the wrong disk can destroy data. The original creation output was not recorded, so these are the standard steps for this layout.
+
+**1. Identify the disks**
+
+```bash
+lsblk -f
+sudo fdisk -l
+sudo apt install -y lvm2
+```
+
+**2. Create physical volumes**
+
+```bash
+sudo pvcreate /dev/sdb /dev/sdc /dev/sdd
+sudo pvs
+sudo pvdisplay
+```
+
+**3. Create the volume group**
+
+`-s 8M` sets the extent size used in this lab.
+
+```bash
+sudo vgcreate -s 8M nfs-vg /dev/sdb /dev/sdc /dev/sdd
+sudo vgs
+sudo vgdisplay nfs-vg
+```
+
+**4. Create logical volumes**
+
+```bash
+sudo lvcreate -L 10G -n home-nfs nfs-vg
+sudo lvcreate -l 1280 -n project-data nfs-vg
+sudo lvcreate -l 512 -n opt-nfs nfs-vg
+sudo lvs
+sudo lvdisplay nfs-vg
+```
+
+`-L` takes a size, while `-l` takes a number of extents.
+
+**5. Extend a volume (when needed)**
+
+`-r` grows the filesystem along with the volume.
+
+```bash
+sudo lvextend -r -L +2G /dev/nfs-vg/project-data
+```
+
+To add another disk to the group:
+
+```bash
+sudo pvcreate /dev/sde
+sudo vgextend nfs-vg /dev/sde
+```
+
+**6. Remove (destroys data)**
+
+Unmount and remove the matching `/etc/fstab` and export entries first.
+
+```bash
+sudo umount /exports/opt
+sudo lvremove /dev/nfs-vg/opt-nfs
+```
+
+`vgremove` deletes a whole group and `pvremove` clears the LVM label from a disk.
+
+### 18.3 Filesystems and mounting (not yet verified)
+
+Check for existing filesystems and mounts first. `mkfs` erases data, so use it only on a volume with no filesystem.
+
+```bash
+findmnt -R /exports
+sudo blkid /dev/nfs-vg/*
+sudo mkfs.ext4 /dev/nfs-vg/<volume>
+```
+
+Entries for `/etc/fstab`:
+
+```
+/dev/nfs-vg/home-nfs      /exports/home     ext4  defaults  0  2
+/dev/nfs-vg/project-data  /exports/project  ext4  defaults  0  2
+/dev/nfs-vg/opt-nfs       /exports/opt      ext4  defaults  0  2
+```
+
+```bash
+sudo systemctl daemon-reload
+sudo mount -a
+df -h /exports/*
+```
+
+### 18.4 NFS server setup
+
+```bash
+sudo apt install -y nfs-kernel-server
+sudo mkdir -p /exports/{home,project,opt}
+sudo chown nobody:nogroup /exports
+```
+
+`/etc/idmapd.conf`, with the same domain on clients:
+
+```
+[General]
+Domain = param.com
+```
+
+### The idmapd.conf file explained
+
+NFSv4 names file owners as `user@domain`, such as `satej@param.com`. `idmapd` translates these names to and from local users. Lines starting with `#` are ignored, so the built-in default applies.
+
+| Line | State | Reason |
+| --- | --- | --- |
+| `[General]` | Active | Section that holds `Domain` |
+| `#Verbosity = 0` | Commented | Default logging is enough; raise it for debugging |
+| `Domain = param.com` | Active | Server and clients must match |
+| `[Mapping]` | Active | Section for fallback accounts |
+| `#Nobody-User = nobody` | Commented | Default on Ubuntu |
+| `#Nobody-Group = nogroup` | Commented | Default on Ubuntu |
+
+The domain is normally taken from the full hostname. Setting it explicitly avoids mismatches, which can show files as owned by `nobody:nogroup`.
+
+With `sec=sys`, permissions are checked by numeric UID and GID, so each user needs the same numbers on every machine. Check with `id satej`.
+
+After editing, restart the services on the server:
+
+```bash
+sudo systemctl restart nfs-idmapd nfs-server
+```
+
+On each client, set the same domain and clear cached names with `sudo nfsidmap -c`.
+
+`/etc/exports` as configured:
+
+```
+/exports *(ro,fsid=0,no_subtree_check)
+/exports/home compute-*(rw,sync,no_subtree_check,no_root_squash,fsid=1)
+/exports/project 192.168.100.0/24(rw,async,no_subtree_check,no_root_squash,fsid=2)
+/exports/opt 192.168.100.0/24(ro,sync,no_subtree_check,root_squash,fsid=3)
+```
+
+| Option | Meaning |
+| --- | --- |
+| rw / ro | Read-write or read-only |
+| sync / async | Reply after or before data reaches disk; async risks loss in a crash |
+| root\_squash | Client root is mapped to an unprivileged user |
+| no\_root\_squash | Client root keeps root rights |
+| fsid=0 | NFSv4 root export |
+| no\_subtree\_check | Skips subtree checking |
+
+### 18.5 Service and verification
+
+```bash
+sudo exportfs -av
+sudo systemctl enable nfs-kernel-server
+sudo systemctl restart nfs-kernel-server
+sudo exportfs -v
+sudo cat /proc/fs/nfsd/threads
+```
+
+The service reports `active (exited)`, which is normal, with 8 threads. All four paths are exported.
+
+### 18.6 Hardening and client access (planned)
+
+- Limit `/exports` to `192.168.100.0/24` instead of `*`.
+- Use `compute-*.param.com` for the home export.
+- Use `root_squash` unless a client needs root access.
+
+A client would mount a share as follows. This has not been tested.
+
+```bash
+sudo apt install -y nfs-common
+sudo mount -t nfs4 storage.param.com:/project /mnt
+```
+
+### 18.7 Functions and data flow
+
+The storage server is the shared disk for the cluster.
+
+| Share | Planned access | Use |
+| --- | --- | --- |
+| /exports/home | Compute nodes, read-write | Same home directory on every node |
+| /exports/project | Internal subnet, read-write | Shared job input and output |
+| /exports/opt | Internal subnet, read-only | Software shared by all nodes |
+
+LVM provides the volumes, filesystems are mounted under `/exports`, and NFS shares them. A client mounts a share over port 2049. The server checks the client’s address and the user’s UID and GID. File traffic stays on the internal subnet and does not pass through head.
+
+Limits of this design: no backup, no failover and no per-user quotas. Each volume has its own size limit.
+
+### 18.8 Remaining setup steps (planned)
+
+1. Format empty volumes, mount them and verify (18.3).
+2. Set directory permissions after mounting.
+
+```bash
+sudo chmod 755 /exports/home /exports/opt
+sudo groupadd -g 3000 project
+sudo chgrp project /exports/project
+sudo chmod 2775 /exports/project
+sudo usermod -aG project satej
+```
+
+3. Create users and the `project` group with matching UID and GID on all machines, then home directories.
+
+```bash
+sudo install -d -o satej -g satej -m 700 /exports/home/satej
+```
+
+4. Apply the tighter exports (18.6) and run `sudo exportfs -rav`.
+5. Enable the firewall on storage.
+
+```bash
+sudo ufw allow from 192.168.100.0/24 to any port 22 proto tcp
+sudo ufw allow from 192.168.100.0/24 to any port 2049 proto tcp
+sudo ufw enable
+```
+
+6. Check time synchronization with `timedatectl`.
+7. Mount from a compute node and write a test file as a `project` group member.
+
+```bash
+sudo apt install -y nfs-common
+sudo mkdir -p /mnt/project
+sudo mount -t nfs4 storage.param.com:/project /mnt/project
+touch /mnt/project/test.txt
+```
+
+Client `/etc/fstab` entry:
+
+```
+storage.param.com:/project  /mnt/project  nfs4  defaults,_netdev  0  0
+```
+
+8. Reboot both machines and recheck.
+9. Add backups and disk space monitoring.
