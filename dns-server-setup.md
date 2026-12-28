@@ -111,6 +111,7 @@ options {
 
 ```
 view "internal" {
+    match-destinations { 127.0.0.1; 192.168.100.128; };
     match-clients { "internal-network"; };
     recursion yes;
     allow-recursion { "internal-network"; };
@@ -123,6 +124,7 @@ view "internal" {
 };
 
 view "external" {
+    match-destinations { 192.168.110.128; };
     match-clients { "external-clients"; };
     recursion no;
 
