@@ -13,6 +13,7 @@ A step-by-step build of a small HPC lab on Ubuntu virtual machines. This page is
 | 3 | NTP (time synchronisation) | Server set up, client reaching it; upstream not syncing | [NTP setup](ntp-server-setup.md) |
 | 4 | Storage server (LVM and NFS) | Exported; mounts and client access to verify | [Storage setup](storage-server-setup.md) |
 | 5 | LDAP (OpenLDAP and LAM) | Users and groups done; TLS, client and backup pending | [LDAP setup](ldap-server-setup.md) |
+| 6 | Monitoring (Prometheus and Grafana) | Working; alerting pending | [Monitoring setup](monitoring-setup.md) |
 
 ## Network
 
@@ -21,6 +22,7 @@ A step-by-step build of a small HPC lab on Ubuntu virtual machines. This page is
 | head | 192.168.100.128 (internal), 192.168.110.128 (external) | DNS server and gateway |
 | storage | 192.168.100.20 | Storage (NFS) |
 | ldap | 192.168.100.30 | Directory server |
+| monitor | 192.168.100.40 | Prometheus and Grafana |
 
 ```mermaid
 flowchart LR
@@ -80,6 +82,10 @@ ssh -L 8080:192.168.100.30:80 satej@192.168.110.128
 ```
 
 Then open http://localhost:8080/lam/.
+
+## 6. Monitoring
+
+`monitor` collects metrics with Prometheus from node_exporter on each machine and shows them in Grafana. See the guide for setup and load tests.
 
 ## Next
 
