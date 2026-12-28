@@ -1,88 +1,161 @@
-# HPC lab: param.com
+# NTP server setup with chrony (param.com lab)
 
 Satej Rajendra Chougule
 
-A step-by-step build of a small HPC lab on Ubuntu virtual machines. This page is the summary; detailed guides are linked from it.
+Make every machine in the cluster agree on the time. `head` (192.168.100.128) is the NTP server and the other machines are its clients. Set up [DNS](dns-server-setup.md) first.
 
-## Progress
+## What you will learn
 
-| # | Topic | Status | Guide |
-|---|---|---|---|
-| 1 | DNS server (BIND9, split-horizon) | Built | [DNS server setup](dns-server-setup.md) |
-| 2 | Internet access for host-only storage | Working; final firewall rules to verify | [Internet access](internet-access-host-only.md) |
-| 3 | NTP (time synchronisation) | Server set up, client reaching it; upstream not syncing | [NTP setup](ntp-server-setup.md) |
-| 4 | Storage server (LVM and NFS) | Exported; mounts and client access to verify | |
-| 5 | LDAP (OpenLDAP and LAM) | Users and groups done; TLS, client and backup pending | [LDAP setup](ldap-server-setup.md) |
-
-## Network
-
-| Host | IP | Role |
-|---|---|---|
-| head | 192.168.100.128 (internal), 192.168.110.128 (external) | DNS server and gateway |
-| storage | 192.168.100.20 | Storage (NFS) |
-| ldap | 192.168.100.30 | Directory server |
+- **NTP** (Network Time Protocol) keeps computer clocks in step. It uses **UDP port 123**.
+- **Why it matters:** Slurm with munge, login systems and TLS certificates all check timestamps. Logs can only be compared if clocks agree.
+- **Stratum** is the distance from a reference clock. A lower number is closer to the true time.
+- **chrony** is the NTP software used here. It can be both a client and a server.
 
 ```mermaid
-flowchart LR
-  S["storage .100.20"] --> H["head: DNS, NAT, firewall"]
-  L["ldap .100.30"] -->|DNS| H
-  H --> N["VMware NAT .110.2"] --> I["Internet"]
+flowchart TD
+  U["Upstream NTP pool"] -. when reachable .-> H["head: chrony server"]
+  H --> L["ldap"]
+  H --> S["storage"]
+  H --> M["master1, master2"]
+  H --> C["compute-01 to 03"]
 ```
 
-## 1. DNS server
+## Part A: server (on head)
 
-BIND9 on `head` serves `param.com`. Internal clients see all hosts and can resolve internet names. External clients see only `head`. Unresolved names are forwarded to 192.168.110.2.
-
-```bash
-sudo named-checkconf -z
-dig @192.168.100.128 storage.param.com +short
-```
-
-## 2. Internet access
-
-`head` routes traffic for the host-only storage server using IP forwarding, a UFW route rule and NAT (masquerading). Storage uses 192.168.100.128 as gateway and DNS.
+### Step 1: install chrony
 
 ```bash
-ip route          # on storage
 sudo apt update
+sudo apt install -y chrony
 ```
 
-## 3. NTP
+**Why:** chrony replaces `systemd-timesyncd`, so only one time service runs.
 
-chrony on `head` serves time to 192.168.100.0/24, so cluster clocks agree. The upstream servers are not reachable yet, so `head` uses its own clock (stratum 10).
+### Step 2: configure
+
+```bash
+sudo cp /etc/chrony/chrony.conf /etc/chrony/chrony.conf.bak
+sudo nano /etc/chrony/chrony.conf
+```
+
+Add at the end:
+
+```
+# serve time to the cluster network
+allow 192.168.100.0/24
+
+# keep serving if upstream servers are unreachable
+local stratum 10
+```
+
+| Line | Why |
+|---|---|
+| `pool ...` (already there) | Upstream servers head syncs from |
+| `allow 192.168.100.0/24` | Lets cluster machines ask head for time |
+| `local stratum 10` | Head serves its own clock when no upstream answers |
+
+Some Ubuntu releases keep the pool lines in `/etc/chrony/sources.d/` instead.
+
+### Step 3: start the service
+
+```bash
+sudo systemctl enable --now chrony
+sudo systemctl restart chrony
+systemctl status chrony
+```
+
+### Step 4: firewall
+
+The lab's UFW rule already allows all traffic from 192.168.100.0/24 on `ens38`. If you don't have that rule:
+
+```bash
+sudo ufw allow in on ens38 to any port 123 proto udp
+```
+
+### Step 5: set the time zone
+
+```bash
+sudo timedatectl set-timezone Asia/Kolkata
+timedatectl
+```
+
+**Why:** NTP syncs in UTC. The time zone only changes how the time is shown.
+
+### Step 6 (optional): DNS alias
+
+In `/etc/bind/zones/internal/db.param.com.internal` add:
+
+```
+ntp         IN CNAME head
+```
+
+Increase the serial and run `sudo rndc reload`. Clients can then use `ntp.param.com`.
+
+## Part B: clients (on each node)
+
+### Step 7: install and point to head
+
+```bash
+sudo apt install -y chrony
+sudo sed -i 's/^pool/#pool/' /etc/chrony/chrony.conf
+echo "server 192.168.100.128 iburst" | sudo tee -a /etc/chrony/chrony.conf
+sudo systemctl restart chrony
+```
+
+**Why:** commenting out `pool` stops the node using those internet servers. `iburst` sends several requests at start for a faster first sync. Run the `echo` line only once.
+
+Set the same time zone as in step 5.
+
+## Part C: verify
+
+On a client:
 
 ```bash
 chronyc sources -v
 chronyc tracking
+timedatectl
 ```
 
-## 4. Storage server
-
-LVM volume group `nfs-vg` provides three logical volumes, shared over NFS.
-
-| Volume | Size | Share | Use |
-|---|---|---|---|
-| home-nfs | 10 GiB | /exports/home | Home directories |
-| project-data | 10 GiB | /exports/project | Project space |
-| opt-nfs | 4 GiB | /exports/opt | Shared software |
+On head:
 
 ```bash
-sudo lvs
-sudo exportfs -v
+chronyc sources -v
+chronyc tracking
+sudo chronyc clients
 ```
 
-## 5. LDAP
+`chronyc clients` lists the machines that have asked head for time.
 
-OpenLDAP on `ldap.param.com` (base DN `dc=param,dc=com`), managed with LDAP Account Manager. It has `ou=People` for users and `ou=group` for groups. The server is host-only, so the web page is reached through an SSH tunnel:
+| Symbol in `chronyc sources` | Meaning |
+|---|---|
+| `^` | A server source |
+| `*` | The source in use |
+| `+` | Also usable and combined |
+| `?` | Unusable, or not enough samples yet |
+| `Reach` | History of the last 8 polls: 0 is no reply, 377 is all replied |
 
-```bash
-ssh -L 8080:192.168.100.30:80 satej@192.168.110.128
+## Results in this lab
+
+**Client (ldap):**
+
+```
+^? head.param.com   Stratum 10   Poll 6   Reach 1   LastRx 1   +41us [+41us] +/- 278us
 ```
 
-Then open http://localhost:8080/lam/.
+The name resolved through our DNS, head replied, and the offset was 41 microseconds. `^?` appeared because only one sample had been collected. Check again after a few polls for `^*`.
 
-## Next
+**Head:** the upstream servers showed `Reach 0`, and `timedatectl` showed `System clock synchronized: no`. Head is using its own clock (stratum 10). The likely cause is that our network blocks outbound UDP 123, which is not confirmed.
 
-- NTP: find a reachable upstream server
-- Verify NFS mounts and client access
-- LDAP: TLS, client login and backup
+So the cluster machines can agree with each other, but their time is only as accurate as head's clock.
+
+## Troubleshooting
+
+| Symptom | Likely cause | Action |
+|---|---|---|
+| Upstream `Reach 0` on head | No route, or UDP 123 blocked | Run `sudo tcpdump -ni ens37 udp port 123` while running `sudo chronyc burst 4/4` in another terminal |
+| Client `Reach 0` | Firewall, wrong IP or missing `allow` | Check the `allow` line, UFW rules and `ping 192.168.100.128` |
+| Cannot resolve `head.param.com` | Client DNS settings | Point DNS to 192.168.100.128 |
+| Clock very far off | Large initial offset | `sudo chronyc makestep` |
+| Two time services | timesyncd still running | `sudo systemctl disable --now systemd-timesyncd` |
+
+Logs: `sudo journalctl -u chrony -n 30`
