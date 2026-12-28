@@ -11,7 +11,7 @@ A step-by-step build of a small HPC lab on Ubuntu virtual machines. This page is
 | 1 | DNS server (BIND9, split-horizon) | Built | [DNS server setup](dns-server-setup.md) |
 | 2 | Internet access for host-only storage | Working; final firewall rules to verify | [Internet access](internet-access-host-only.md) |
 | 3 | NTP (time synchronisation) | Server set up, client reaching it; upstream not syncing | [NTP setup](ntp-server-setup.md) |
-| 4 | Storage server (LVM and NFS) | Exported; mounts and client access to verify | |
+| 4 | Storage server (LVM and NFS) | Exported; mounts and client access to verify | [Storage setup](storage-server-setup.md) |
 | 5 | LDAP (OpenLDAP and LAM) | Users and groups done; TLS, client and backup pending | [LDAP setup](ldap-server-setup.md) |
 
 ## Network
