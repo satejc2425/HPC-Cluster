@@ -1,90 +1,83 @@
-# HPC-Cluster
-Building cluster Step by Step
-# DNS in the HPC Cluster
+# HPC lab: param.com
 
-The cluster uses a **BIND9 DNS server** for its domain `param.com`. It lets every node reach the others by name (for example `master1` or `compute-01`) instead of remembering IP addresses. This matters for Slurm, which refers to controllers and compute nodes by hostname[cite: 2].
+Satej Rajendra Chougule
 
-## Why DNS is used here
+A step-by-step build of a small HPC lab on Ubuntu virtual machines. This page is the summary; detailed guides are linked from it.
 
-- **Consistent names:** every node resolves the same hostnames to the same IPs.
-- **Slurm support:** controllers (`master1`, `master2`) and compute nodes are found by name.
-- **Access control:** outside users can see only the head node, not the internal cluster[cite: 2].
+## Progress
 
-## Split-horizon DNS
+| # | Topic | Status | Guide |
+|---|---|---|---|
+| 1 | DNS server (BIND9, split-horizon) | Built | [DNS server setup](dns-server-setup.md) |
+| 2 | Internet access for host-only storage | Working; final firewall rules to verify | [Internet access](internet-access-host-only.md) |
+| 3 | NTP (time synchronisation) | Notes to be added | |
+| 4 | Storage server (LVM and NFS) | Exported; mounts and client access to verify | |
+| 5 | LDAP (OpenLDAP and LAM) | Users and groups done; TLS, client and backup pending | [LDAP setup](ldap-server-setup.md) |
 
-One DNS server gives **different answers depending on who asks**[cite: 2].
+## Network
 
-| Client | What it can resolve | Internet lookups |
+| Host | IP | Role |
 |---|---|---|
-| Internal (`192.168.100.0/24`) | All cluster hosts | Yes, through forwarders |
-| External (any other IP) | `head.param.com` only | No[cite: 2] |
+| head | 192.168.100.128 (internal), 192.168.110.128 (external) | DNS server and gateway |
+| storage | 192.168.100.20 | Storage (NFS) |
+| ldap | 192.168.100.30 | Directory server |
 
-## Cluster hosts
+```mermaid
+flowchart LR
+  S["storage .100.20"] --> H["head: DNS, NAT, firewall"]
+  L["ldap .100.30"] -->|DNS| H
+  H --> N["VMware NAT .110.2"] --> I["Internet"]
+```
 
-| Name | Role |
-|---|---|
-| head | Head node and DNS server (`192.168.100.128`) |
-| master1, master2 | Slurm controllers |
-| storage | Shared storage |
-| compute-01 to compute-03 | Compute nodes |
-| login | Login node[cite: 2] |
+## 1. DNS server
 
-## How a query is answered
+BIND9 on `head` serves `param.com`. Internal clients see all hosts and can resolve internet names. External clients see only `head`. Unresolved names are forwarded to 192.168.110.2.
 
-1. A client sends a DNS query to the server.
-2. BIND checks the client's IP and picks a **view**: internal or external.
-3. The view answers only from its own zone files.
-4. Internal clients can also look up internet names through forwarders[cite: 2].
+```bash
+sudo named-checkconf -z
+dig @192.168.100.128 storage.param.com +short
+```
 
-## Real-time workflow
+## 2. Internet access
 
-```text
-                       [Admin Edit / GitOps Sync]
-                                    │
-         ┌──────────────────────────┴──────────────────────────┐
-         ▼                                                     ▼
-  named-checkconf /                                    rndc reload /
-  named-checkzone                                      systemctl reload
-         │                                                     │
-         └──────────────────────────┬──────────────────────────┘
-                                    ▼
-                        ┌───────────────────────┐
-                        │   named (BIND 9)      │
-                        │  Boot / Reload Parse  │
-                        └───────────┬───────────┘
-                                    │
-     ┌──────────────────────────────┼──────────────────────────────┐
-     ▼                              ▼                              ▼
-named.conf.acl               named.conf.options              named.conf.local
-(internal-network,           (listen-on .100.128,           (views: internal
- external-clients)            .110.128, 127.0.0.1;           first, external last;
-                              forwarders, RRL)               default-zones)
-                                    │
-                                    ▼
-                    [Client DNS Query arrives UDP/TCP 53]
-                                    │
-                                    ▼
-                   Matches "internal-network" ACL?
-                     ├── YES ──▶ view "internal"
-                     │             ├── Authoritative match?
-                     │             │     ├── param.com (db.param.com.internal)
-                     │             │     ├── 100.168.192.in-addr.arpa
-                     │             │     └── 110.168.192.in-addr.arpa
-                     │             ├── Cache hit? ──▶ Return cached answer
-                     │             └── Recursion needed?
-                     │                   └── Forward to 8.8.8.8 / 1.1.1.1
-                     │                         └── DNSSEC check ──▶ Cache & reply
-                     │
-                     └── NO  ──▶ view "external" (fallback)
-                                   ├── recursion no (REFUSED for external lookups)
-                                   ├── Serve db.param.com.external
-                                   └── allow-transfer { none; }
-                                    │
-                                    ▼
-                        Rate-Limit (RRL) check
-                     (50 resp/sec, 5s window)
-                                    │
-                                    ▼
-                      [Reply sent to client / logs]
+`head` routes traffic for the host-only storage server using IP forwarding, a UFW route rule and NAT (masquerading). Storage uses 192.168.100.128 as gateway and DNS.
 
+```bash
+ip route          # on storage
+sudo apt update
+```
 
+## 3. NTP
+
+Keeps the clocks of all machines in step, which logs, certificates and Slurm depend on. Setup steps will be added here.
+
+## 4. Storage server
+
+LVM volume group `nfs-vg` provides three logical volumes, shared over NFS.
+
+| Volume | Size | Share | Use |
+|---|---|---|---|
+| home-nfs | 10 GiB | /exports/home | Home directories |
+| project-data | 10 GiB | /exports/project | Project space |
+| opt-nfs | 4 GiB | /exports/opt | Shared software |
+
+```bash
+sudo lvs
+sudo exportfs -v
+```
+
+## 5. LDAP
+
+OpenLDAP on `ldap.param.com` (base DN `dc=param,dc=com`), managed with LDAP Account Manager. It has `ou=People` for users and `ou=group` for groups. The server is host-only, so the web page is reached through an SSH tunnel:
+
+```bash
+ssh -L 8080:192.168.100.30:80 satej@192.168.110.128
+```
+
+Then open http://localhost:8080/lam/.
+
+## Next
+
+- Add NTP notes
+- Verify NFS mounts and client access
+- LDAP: TLS, client login and backup
