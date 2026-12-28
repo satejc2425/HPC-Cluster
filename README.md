@@ -10,7 +10,7 @@ A step-by-step build of a small HPC lab on Ubuntu virtual machines. This page is
 |---|---|---|---|
 | 1 | DNS server (BIND9, split-horizon) | Built | [DNS server setup](dns-server-setup.md) |
 | 2 | Internet access for host-only storage | Working; final firewall rules to verify | [Internet access](internet-access-host-only.md) |
-| 3 | NTP (time synchronisation) | Notes to be added | |
+| 3 | NTP (time synchronisation) | Server set up, client reaching it; upstream not syncing | [NTP setup](ntp-server-setup.md) |
 | 4 | Storage server (LVM and NFS) | Exported; mounts and client access to verify | |
 | 5 | LDAP (OpenLDAP and LAM) | Users and groups done; TLS, client and backup pending | [LDAP setup](ldap-server-setup.md) |
 
@@ -49,7 +49,12 @@ sudo apt update
 
 ## 3. NTP
 
-Keeps the clocks of all machines in step, which logs, certificates and Slurm depend on. Setup steps will be added here.
+chrony on `head` serves time to 192.168.100.0/24, so cluster clocks agree. The upstream servers are not reachable yet, so `head` uses its own clock (stratum 10).
+
+```bash
+chronyc sources -v
+chronyc tracking
+```
 
 ## 4. Storage server
 
@@ -78,6 +83,6 @@ Then open http://localhost:8080/lam/.
 
 ## Next
 
-- Add NTP notes
+- NTP: find a reachable upstream server
 - Verify NFS mounts and client access
 - LDAP: TLS, client login and backup
