@@ -203,6 +203,7 @@ sudo sysctl --system
 Keep exactly one `*nat` block, after the existing `COMMIT` in `/etc/ufw/before.rules`. This version allows only storage.
 
 ```
+COMMIT
 *nat
 :POSTROUTING ACCEPT [0:0]
 -F POSTROUTING
